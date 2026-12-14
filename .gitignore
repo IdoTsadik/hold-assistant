@@ -1,0 +1,13 @@
+# Call recordings stay on this machine, never in the repository
+*.wav
+recordings/
+
+# Build output
+capture/holdtap
+
+# macOS
+.DS_Store
+
+# Python
+__pycache__/
+.venv/
