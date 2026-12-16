@@ -27,10 +27,44 @@ updates to the phone, and alert the user when a live agent answers.
 - Number-only differences ("you are number 7 in line") count as the same recording;
   the numbers feed the periodic updates.
 
+## Added on 2026-12-15 (not yet tested on the Mac)
+- `capture/holdtap --stream`: 16 kHz mono 16-bit PCM to stdout, for live processing.
+- `brain/` (Python 3.12, managed with uv): Silero VAD (ONNX, MIT) + level,
+  segmented into silence / speech / sound(music) in 512 ms windows.
+  `brain/monitor.py` prints segments live from the stream, or from a WAV.
+  Processes 20 s of audio in under a second, so it keeps up in real time.
+
+## First real hold recording (2026-12-15, hold_2.wav, labels in data/labels.csv)
+- 150 s of hold music: no false speech detections.
+- Music loop gaps of exactly 3.6 s, ~116 s apart: usable for loop detection.
+- Live agent greeting detected as SPEECH at 155.6 s.
+- User moved the call to the iPhone 5.4 s later (161 s). From then on the tap
+  delivers exact digital zeros: a reliable "call left the Mac" signal.
+- Forced stop of the old build left a WAV header with 0 frames; data was recoverable.
+  Fixed: SIGTERM and SIGHUP now stop cleanly too.
+
+## Session 2026-12-15 evening (autonomous hour)
+- `brain/fingerprint.py`: audio fingerprints (Haitsma-Kalker, 32 bits per 16 ms frame,
+  telephone band). Decides "heard before in this call" directly from audio, no transcription.
+  Measured on our recordings: replays BER 0.17-0.36, unrelated audio 0.42+, threshold 0.38.
+- `brain/hold_tracker.py`: learning phase, learned, unknown speech alert, call left the Mac.
+  Learning ends after >= 120 s AND >= 90% of the last 20 s of sound was heard before
+  (no exact loop length needed; music that repeats inside itself is fine).
+- `brain/replay.py`: runs the tracker on a WAV or live from `holdtap --stream`.
+  hold_2.wav: learned at 2:00, agent alert at 2:36.7 (agent started 2:35.6, ~1.1 s),
+  call left the Mac at 2:43. Runs ~60x real time.
+- `brain/transcribe.py`: Hebrew transcription with ivrit-ai/whisper-large-v3-turbo-ct2
+  (faster-whisper). Written, not yet run (model download is blocked in the cloud sandbox).
+- `scripts/mac_check.sh`: one command for all Mac-side checks, log in logs/mac_check.log.
+- `docs/audio_injection.md`: playing the probe into the call. Route A (speakers -> mic,
+  no install) to test first; route B (virtual mic driver) only with approval.
+- hold_1 and hold_2 appear to be the same company: their music matches across calls.
+
 ## Next
-1. Python environment (Python 3.12, not 3.14).
-2. Segment recordings into music / speech / silence.
-3. Hebrew transcription, repetition detection, loop detection.
+1. Run scripts/mac_check.sh (build, stream smoke test, transcription speed).
+2. Test route A for the probe with a friend on the line.
+3. Live test of brain/replay.py on a real hold.
+4. Transcript-based updates: queue position, menu options (numbers masked).
 4. Play audio into the call (the "hello?" probe).
 5. Notifications to the phone.
 

@@ -1,0 +1,12 @@
+[project]
+name = "hold-assistant"
+version = "0.1.0"
+description = "Waits on hold for you: listens to a phone call on the Mac and alerts you when a live agent answers."
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "faster-whisper>=1.1",
+    "numpy>=1.26",
+    "onnxruntime>=1.18",
+    "scipy>=1.12",
+    "soundfile>=0.12",
+]

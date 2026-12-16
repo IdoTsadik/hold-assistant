@@ -11,3 +11,9 @@ capture/holdtap
 # Python
 __pycache__/
 .venv/
+
+# Local logs
+logs/
+
+# Downloaded corpora
+data/musan_sample/

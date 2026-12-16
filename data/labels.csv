@@ -1,0 +1,5 @@
+file,start_s,end_s,label,note
+hold_1_fixed.wav,0,120.1,hold,"first hold sample; header repaired after forced stop"
+hold_2.wav,0,155.6,hold,"music loop with 3.6s gaps at 7.7s and 123.9s (period ~116s)"
+hold_2.wav,155.6,161.0,agent,"live agent greeting; classifier: SPEECH at 155.6"
+hold_2.wav,161.0,167.5,transferred,"call moved back to iPhone; tap delivers digital zeros (-240 dB)"
