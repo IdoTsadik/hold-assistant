@@ -21,7 +21,8 @@ WINDOW_SECONDS = WINDOW / SAMPLE_RATE
 
 SILENCE_DB = -45.0       # below this level the window is silence
 SPEECH_FRACTION = 0.5    # share of VAD chunks above SPEECH_PROB to call it speech
-SPEECH_PROB = 0.5
+SPEECH_PROB = 0.5        # 0.7 would cut music false triggers ~30% (eval_musan.py) but
+                         # delays the agent alert ~0.5 s; kept at 0.5: never miss the agent
 MIN_WINDOWS = 2          # windows a new state must hold before it is reported
 
 SILENCE, SPEECH, SOUND = "silence", "speech", "sound"

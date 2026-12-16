@@ -116,7 +116,7 @@ def our_speech(vad: SileroVAD) -> list:
     for path in sorted(RECORDINGS.glob("call_*.wav")):
         audio, rate = sf.read(path, dtype="float32")
         audio = to_16k_mono(audio, rate)
-        if np.max(np.abs(audio)) > 0.01:
+        if len(audio) and np.max(np.abs(audio)) > 0.01:
             clips.append(audio)
     return [analyse_audio(c, vad) for c in clips if len(c) >= WINDOW * 2]
 

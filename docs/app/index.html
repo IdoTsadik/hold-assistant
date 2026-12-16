@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>ממתין בשבילך</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="ממתין">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="theme-color" content="#F6F4EF">
+  <style>
+    :root {
+      --bg: #F6F4EF; --card: #FFFFFF; --ink: #1C1B19; --muted: #6E6A62;
+      --line: #E4E0D7; --accent: #1F6F5C; --accent-soft: #E3F0EC;
+      --alert: #B4432F; --alert-soft: #F7E4DF;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: var(--bg); color: var(--ink);
+      font: 17px/1.5 -apple-system, "SF Hebrew", "Arial Hebrew", system-ui, sans-serif;
+      padding: max(24px, env(safe-area-inset-top)) 20px max(24px, env(safe-area-inset-bottom));
+    }
+    main { max-width: 440px; margin: 0 auto; display: grid; gap: 16px; }
+    h1 { font-size: 28px; margin: 8px 0 0; letter-spacing: -0.01em; }
+    .sub { color: var(--muted); margin: 0; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 18px; }
+    .card h2 { font-size: 15px; color: var(--muted); font-weight: 600; margin: 0 0 10px; }
+    .state { display: flex; align-items: center; gap: 10px; font-size: 22px; font-weight: 650; }
+    .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--muted); flex: none; }
+    .state.waiting .dot { background: var(--accent); }
+    .state.alert { color: var(--alert); }
+    .state.alert .dot { background: var(--alert); animation: pulse 1s infinite; }
+    @keyframes pulse { 50% { opacity: .3; } }
+    dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; margin: 14px 0 0; }
+    dt { color: var(--muted); }
+    dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+    ul.options { margin: 6px 0 0; padding-inline-start: 20px; }
+    .updated { color: var(--muted); font-size: 14px; margin-top: 12px; }
+    button {
+      appearance: none; border: 0; border-radius: 12px; width: 100%;
+      padding: 14px 16px; font: inherit; font-weight: 650; cursor: pointer;
+      background: var(--accent); color: #fff;
+    }
+    button.secondary { background: var(--accent-soft); color: var(--accent); }
+    button:disabled { opacity: .5; }
+    .steps { margin: 0; padding-inline-start: 22px; display: grid; gap: 6px; }
+    code { background: var(--bg); border-radius: 6px; padding: 1px 6px; direction: ltr; unicode-bidi: embed; }
+    .note { color: var(--muted); font-size: 15px; margin: 10px 0 0; }
+    .ok { color: var(--accent); font-weight: 650; }
+    .hidden { display: none; }
+    textarea { width: 100%; height: 90px; margin-top: 10px; font: 12px ui-monospace, monospace; direction: ltr; }
+  </style>
+  <script src="config.js"></script>
+</head>
+<body>
+<main>
+  <header>
+    <h1>ממתין בשבילך</h1>
+    <p class="sub">המק מחכה על הקו, והעדכונים מגיעים לכאן.</p>
+  </header>
+
+  <!-- Opened in Safari, not from the home screen: explain how to install -->
+  <section id="install" class="card hidden">
+    <h2>התקנה</h2>
+    <ol class="steps">
+      <li>לחץ על כפתור השיתוף בתחתית ספארי.</li>
+      <li>בחר "הוספה למסך הבית".</li>
+      <li>פתח את האפליקציה מהאייקון במסך הבית.</li>
+    </ol>
+    <p class="note">התראות עובדות רק כשהאפליקציה נפתחת ממסך הבית.</p>
+  </section>
+
+  <!-- Installed: connect notifications and pair with the Mac -->
+  <section id="connect" class="card hidden">
+    <h2>חיבור למק</h2>
+    <div id="connect-step1">
+      <button id="enable">הפעלת התראות</button>
+      <p class="note">יופיע חלון של המערכת. צריך לאשר.</p>
+    </div>
+    <div id="connect-step2" class="hidden">
+      <p class="ok">ההתראות פעילות.</p>
+      <button id="copy" class="secondary">העתקת קוד החיבור</button>
+      <p class="note">אחרי ההעתקה, במק מריצים: <code>uv run python scripts/phone_setup.py pair</code>
+        הקוד עובר למק דרך ההעתקה המשותפת בין המכשירים.</p>
+      <textarea id="code" class="hidden" readonly></textarea>
+    </div>
+    <p id="connect-error" class="note hidden"></p>
+  </section>
+
+  <!-- Latest status from the Mac -->
+  <section id="status" class="card">
+    <h2>מצב ההמתנה</h2>
+    <div id="state" class="state"><span class="dot"></span><span id="state-text">אין המתנה פעילה</span></div>
+    <dl id="details" class="hidden">
+      <dt>ממתין</dt><dd id="elapsed">—</dd>
+      <dt>מקום בתור</dt><dd id="position">—</dd>
+      <dt>זמן משוער</dt><dd id="eta">—</dd>
+    </dl>
+    <div id="options-wrap" class="hidden">
+      <p class="note">אפשרויות שהוצעו:</p>
+      <ul id="options" class="options"></ul>
+    </div>
+    <p id="updated" class="updated"></p>
+  </section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

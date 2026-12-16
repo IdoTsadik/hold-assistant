@@ -79,6 +79,19 @@ updates to the phone, and alert the user when a live agent answers.
 - holdtap switches mute live (SIGUSR1 audible, SIGUSR2 muted) by starting a new tap
   before stopping the old one, so the recording has no gap.
 
+## MUSAN evaluation 2026-12-16 (logs/musan_eval.log)
+- Through a simulated phone line: instrumental music 0/140 clips would trigger "new speech";
+  music with vocals 14/58 (24%); our Hebrew call speech 7/7 caught (90% of windows).
+- Kept SPEECH_PROB at 0.5: 0.7 cuts music false triggers ~30% but delayed the hold_2
+  agent alert by 0.5 s.
+- Known risk (false alarm, not a miss): a vocal hold song whose later parts were not yet
+  heard when learning ended (songs repeat internally, so learning can end mid-song).
+
+## Assumption (user's call, 2026-12-16)
+- Agents do not start talking over the hold music; the music stops first (2 of 2 so far).
+  Not handled: speech over known music would look "known". Revisit if collected holds
+  ever show an agent over music.
+
 ## Next
 1. Run scripts/mac_check.sh (build, stream smoke test, transcription speed).
 2. Test route A for the probe with a friend on the line.

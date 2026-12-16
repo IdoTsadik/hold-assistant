@@ -39,6 +39,11 @@ sys.path.insert(0, str(ROOT / "brain"))
 
 from hold_tracker import HoldTracker  # noqa: E402
 
+try:
+    from notify import PhoneNotifier  # noqa: E402
+except ImportError:                   # pywebpush not installed yet
+    PhoneNotifier = None
+
 SAMPLE_RATE = 16000
 BLOCK = 1600                      # 100 ms of 16-bit mono
 AFTER_AGENT_SECONDS = 10.0
@@ -60,6 +65,8 @@ def main() -> None:
     parser.add_argument("--learn", type=float, default=120.0, help="minimum learning seconds")
     parser.add_argument("--no-auto-mute", action="store_true",
                         help="keep the call audible on the Mac the whole time")
+    parser.add_argument("--update-minutes", type=float, default=3.0,
+                        help="send a status update to the phone every N minutes")
     parser.add_argument("--probe", action="store_true",
                         help='say "hello?" (Hebrew voice) on an alert; see docs/audio_injection.md')
     args = parser.parse_args()
@@ -84,13 +91,41 @@ def main() -> None:
     def act(event) -> None:
         if event.kind in ("learned", "back_to_waiting"):
             set_audible(False)
+            state["name"] = "waiting"
+            if event.kind == "learned":
+                notify("למדתי את ההמתנה", "אפשר להפסיק להקשיב. אעדכן כאן.")
+            else:
+                notify("ממשיך להמתין", "זה לא היה נציג. השיחה מושתקת שוב.")
+        elif event.kind == "call_left_mac":
+            state["name"] = "done"
+            notify("ההמתנה הסתיימה", "השיחה עברה לטלפון או הסתיימה.")
         elif event.kind == "unknown_speech":
+            state["name"] = "alert"
+            notify("ייתכן שנציג עלה!", "השיחה פתוחה במק. אם זה נציג, העבר אותה לטלפון.",
+                   kind="alert", urgent=True)
             set_audible(True)
             print("\a", end="", flush=True)                 # terminal bell
             if args.probe:
                 subprocess.Popen(["say", "-v", "Carmit", "הלו?"])
 
     tracker = HoldTracker(min_learning_seconds=args.learn)
+
+    phone = None
+    if PhoneNotifier is not None:
+        try:
+            phone = PhoneNotifier()
+            print("Phone notifications: on")
+        except FileNotFoundError:
+            print("Phone notifications: off (not paired; see scripts/phone_setup.py)")
+    state = {"name": "learning", "next_update": args.update_minutes * 60}
+
+    def status() -> dict:
+        return {"state": state["name"], "elapsed": round(now()), "position": None,
+                "eta_minutes": None, "options": []}
+
+    def notify(title: str, body: str, kind: str = "update", urgent: bool = False) -> None:
+        if phone is not None:
+            phone.send_async(title, body, kind=kind, status=status(), urgent=urgent)
     clock = {"samples": 0}
     predictions: list[list] = []
     marks: list[list] = []
@@ -114,6 +149,10 @@ def main() -> None:
                 if event.kind == "call_left_mac" and stop_at["time"] is None:
                     stop_at["time"] = event.time + 2.0
             clock["samples"] += len(block)
+            if state["name"] == "waiting" and now() >= state["next_update"]:
+                notify("עדיין ממתין", f"{int(now() // 60)} דקות בהמתנה. אין נציג עדיין.")
+            if now() >= state["next_update"]:
+                state["next_update"] += args.update_minutes * 60
             if stop_at["time"] is not None and now() >= stop_at["time"]:
                 break
         done.set()
