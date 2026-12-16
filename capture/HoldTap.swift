@@ -213,80 +213,81 @@ final class Recorder {
     }
 }
 
-// MARK: - Main
+// MARK: - Tap session (tap + aggregate device + IO proc), swappable while running
 
-let options = parseArguments()
+/// One Core Audio tap with its own aggregate device. Muting is fixed when a tap is
+/// created, so to mute or unmute during a call we start a second session with the
+/// other setting, make it the active one, and only then stop the first. Audio from
+/// a session that is not active is ignored, so nothing is lost or duplicated.
+final class TapSession {
+    let id = UUID()
+    let muted: Bool
+    let format: AVAudioFormat
+    private var tapID = AudioObjectID(kAudioObjectUnknown)
+    private var aggregateID = AudioObjectID(kAudioObjectUnknown)
+    private var ioProcID: AudioDeviceIOProcID?
 
-if options.list {
-    listAudioProcesses()
-    exit(0)
-}
+    init(processes: [AudioObjectID]?, muted: Bool, queue: DispatchQueue,
+         handler: @escaping (UUID, AVAudioPCMBuffer) -> Void) {
+        self.muted = muted
+        let description = processes.map { CATapDescription(stereoMixdownOfProcesses: $0) }
+            ?? CATapDescription(stereoGlobalTapButExcludeProcesses: [])
+        description.uuid = UUID()
+        description.name = "HoldTap"
+        description.muteBehavior = muted ? .mutedWhenTapped : .unmuted
+        var newTap = AudioObjectID(kAudioObjectUnknown)
+        check(AudioHardwareCreateProcessTap(description, &newTap), "create process tap")
 
-// 1. Describe the tap: all system audio, or a single process.
-let tapDescription: CATapDescription
-if let pid = options.pid {
-    guard let object = processObject(for: pid) else {
-        fail("process \(pid) is not known to Core Audio. Run --list first.")
+        guard var asbd = getValue(newTap, kAudioTapPropertyFormat, AudioStreamBasicDescription()),
+              let tapFormat = AVAudioFormat(streamDescription: &asbd) else {
+            fail("could not read the tap format")
+        }
+
+        guard let outputDevice = getValue(systemObject, kAudioHardwarePropertyDefaultSystemOutputDevice, AudioDeviceID(0)),
+              let outputUID = getString(outputDevice, kAudioDevicePropertyDeviceUID) else {
+            fail("could not find the default output device")
+        }
+        let aggregate: [String: Any] = [
+            kAudioAggregateDeviceNameKey: "HoldTap Aggregate",
+            kAudioAggregateDeviceUIDKey: UUID().uuidString,
+            kAudioAggregateDeviceMainSubDeviceKey: outputUID,
+            kAudioAggregateDeviceIsPrivateKey: true,
+            kAudioAggregateDeviceIsStackedKey: false,
+            kAudioAggregateDeviceTapAutoStartKey: true,
+            kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: outputUID]],
+            kAudioAggregateDeviceTapListKey: [[
+                kAudioSubTapDriftCompensationKey: true,
+                kAudioSubTapUIDKey: description.uuid.uuidString,
+            ]],
+        ]
+        var newAggregate = AudioObjectID(kAudioObjectUnknown)
+        check(AudioHardwareCreateAggregateDevice(aggregate as CFDictionary, &newAggregate),
+              "create aggregate device")
+
+        // All stored properties are set from here on, so self can be used.
+        format = tapFormat
+        tapID = newTap
+        aggregateID = newAggregate
+
+        let sessionID = id
+        let fmt = tapFormat
+        check(AudioDeviceCreateIOProcIDWithBlock(&ioProcID, aggregateID, queue) { _, inputData, _, _, _ in
+            guard let buffer = AVAudioPCMBuffer(pcmFormat: fmt, bufferListNoCopy: inputData, deallocator: nil) else { return }
+            handler(sessionID, buffer)
+        }, "create IO proc")
+        check(AudioDeviceStart(aggregateID, ioProcID), "start recording")
     }
-    tapDescription = CATapDescription(stereoMixdownOfProcesses: [object])
-    log("Tapping process \(pid) (\(processName(pid: pid)))")
-} else {
-    tapDescription = CATapDescription(stereoGlobalTapButExcludeProcesses: [])
-    log("Tapping all system audio")
-}
-tapDescription.uuid = UUID()
-tapDescription.name = "HoldTap"
-tapDescription.muteBehavior = options.mute ? .mutedWhenTapped : .unmuted
-if options.mute { log("Speakers will be muted while recording") }
 
-// 2. Create the tap and read its audio format.
-var tapID = AudioObjectID(kAudioObjectUnknown)
-check(AudioHardwareCreateProcessTap(tapDescription, &tapID), "create process tap")
-
-guard var streamDescription = getValue(tapID, kAudioTapPropertyFormat, AudioStreamBasicDescription()),
-      let tapFormat = AVAudioFormat(streamDescription: &streamDescription) else {
-    fail("could not read the tap format")
-}
-log("Tap format: \(Int(tapFormat.sampleRate)) Hz, \(tapFormat.channelCount) channels")
-
-// 3. An aggregate device that contains the tap; we read audio from it.
-guard let outputDevice = getValue(systemObject, kAudioHardwarePropertyDefaultSystemOutputDevice, AudioDeviceID(0)),
-      let outputUID = getString(outputDevice, kAudioDevicePropertyDeviceUID) else {
-    fail("could not find the default output device")
+    func stop() {
+        AudioDeviceStop(aggregateID, ioProcID)
+        if let ioProcID { AudioDeviceDestroyIOProcID(aggregateID, ioProcID) }
+        AudioHardwareDestroyAggregateDevice(aggregateID)
+        AudioHardwareDestroyProcessTap(tapID)
+    }
 }
 
-let aggregateDescription: [String: Any] = [
-    kAudioAggregateDeviceNameKey: "HoldTap Aggregate",
-    kAudioAggregateDeviceUIDKey: UUID().uuidString,
-    kAudioAggregateDeviceMainSubDeviceKey: outputUID,
-    kAudioAggregateDeviceIsPrivateKey: true,
-    kAudioAggregateDeviceIsStackedKey: false,
-    kAudioAggregateDeviceTapAutoStartKey: true,
-    kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: outputUID]],
-    kAudioAggregateDeviceTapListKey: [[
-        kAudioSubTapDriftCompensationKey: true,
-        kAudioSubTapUIDKey: tapDescription.uuid.uuidString,
-    ]],
-]
+// MARK: - Stream to stdout (--stream): 16 kHz mono 16-bit PCM
 
-var aggregateID = AudioObjectID(kAudioObjectUnknown)
-check(AudioHardwareCreateAggregateDevice(aggregateDescription as CFDictionary, &aggregateID),
-      "create aggregate device")
-
-// 4. Output file. In --stream mode a file is written only when --out is given.
-let fileName: String? = options.out ?? (options.stream ? nil : {
-    let f = DateFormatter()
-    f.dateFormat = "yyyyMMdd_HHmmss"
-    return "call_\(f.string(from: Date())).wav"
-}())
-let recorder: Recorder
-do {
-    recorder = try Recorder(url: fileName.map { URL(fileURLWithPath: $0) }, format: tapFormat)
-} catch {
-    fail("could not create \(fileName ?? "file"): \(error)")
-}
-
-// 5. --stream: convert to 16 kHz mono 16-bit PCM and write it to stdout.
 final class Streamer {
     let converter: AVAudioConverter
     let outFormat: AVAudioFormat
@@ -333,7 +334,63 @@ final class Streamer {
     }
 }
 
+
+// MARK: - Main
+
+let options = parseArguments()
+
+if options.list {
+    listAudioProcesses()
+    exit(0)
+}
+
+// Which audio to tap: one process, or all system audio.
+var tapProcesses: [AudioObjectID]? = nil
+if let pid = options.pid {
+    guard let object = processObject(for: pid) else {
+        fail("process \(pid) is not known to Core Audio. Run --list first.")
+    }
+    tapProcesses = [object]
+    log("Tapping process \(pid) (\(processName(pid: pid)))")
+} else {
+    log("Tapping all system audio")
+}
+
+var recorder: Recorder? = nil
 var streamer: Streamer? = nil
+var activeSessionID: UUID? = nil
+let routingLock = NSLock()
+let ioQueue = DispatchQueue(label: "holdtap.io", qos: .userInitiated)
+var stopped = false
+
+func deliver(_ sessionID: UUID, _ buffer: AVAudioPCMBuffer) {
+    routingLock.lock()
+    let isActive = sessionID == activeSessionID
+    routingLock.unlock()
+    guard isActive, let recorder else { return }
+    recorder.write(buffer)
+    if let streamer, !streamer.send(buffer) {
+        DispatchQueue.main.async { stop() }
+    }
+}
+
+var session = TapSession(processes: tapProcesses, muted: options.mute, queue: ioQueue, handler: deliver)
+let tapFormat = session.format
+log("Tap format: \(Int(tapFormat.sampleRate)) Hz, \(tapFormat.channelCount) channels")
+if options.mute { log("Speakers muted for the call (SIGUSR1 unmutes, SIGUSR2 mutes again)") }
+
+// Output file. In --stream mode a file is written only when --out is given.
+let fileName: String? = options.out ?? (options.stream ? nil : {
+    let f = DateFormatter()
+    f.dateFormat = "yyyyMMdd_HHmmss"
+    return "call_\(f.string(from: Date())).wav"
+}())
+do {
+    recorder = try Recorder(url: fileName.map { URL(fileURLWithPath: $0) }, format: tapFormat)
+} catch {
+    fail("could not create \(fileName ?? "file"): \(error)")
+}
+
 if options.stream {
     if isatty(STDOUT_FILENO) != 0 {
         fail("--stream writes raw audio to stdout; pipe it into the monitor, e.g. ... --stream | uv run python brain/monitor.py")
@@ -344,32 +401,31 @@ if options.stream {
     log("Streaming 16 kHz mono 16-bit PCM to stdout")
 }
 
-// 6. Read audio from the aggregate device.
-var ioProcID: AudioDeviceIOProcID?
-let ioQueue = DispatchQueue(label: "holdtap.io", qos: .userInitiated)
-check(AudioDeviceCreateIOProcIDWithBlock(&ioProcID, aggregateID, ioQueue) { _, inputData, _, _, _ in
-    guard let buffer = AVAudioPCMBuffer(pcmFormat: tapFormat, bufferListNoCopy: inputData, deallocator: nil) else { return }
-    recorder.write(buffer)
-    if let streamer, !streamer.send(buffer) {
-        DispatchQueue.main.async { stop() }
-    }
-}, "create IO proc")
-check(AudioDeviceStart(aggregateID, ioProcID), "start recording")
+routingLock.lock(); activeSessionID = session.id; routingLock.unlock()
+
+/// Switch muting while running, without a gap: start the new session first.
+func setMuted(_ muted: Bool) {
+    guard !stopped, session.muted != muted else { return }
+    let next = TapSession(processes: tapProcesses, muted: muted, queue: ioQueue, handler: deliver)
+    routingLock.lock(); activeSessionID = next.id; routingLock.unlock()
+    let previous = session
+    session = next
+    previous.stop()
+    log(muted ? "[holdtap] call muted on the speakers" : "[holdtap] call audible on the speakers")
+}
 
 let duration = options.seconds ?? (options.stream ? nil : 30)
 var plan = fileName.map { "Recording to \($0)" } ?? "Streaming"
 plan += duration.map { " for \(Int($0))s." } ?? " until Ctrl+C."
 log(plan + (duration != nil ? " Ctrl+C to stop." : "") + "\n")
 
-// 7. Clean shutdown, on timeout, Ctrl+C, or when the reader closes the stream.
-var stopped = false
+// Clean shutdown, on timeout, Ctrl+C, closing the window, or when the reader goes away.
 func stop() {
     guard !stopped else { return }
     stopped = true
-    AudioDeviceStop(aggregateID, ioProcID)
-    if let ioProcID { AudioDeviceDestroyIOProcID(aggregateID, ioProcID) }
-    AudioHardwareDestroyAggregateDevice(aggregateID)
-    AudioHardwareDestroyProcessTap(tapID)
+    routingLock.lock(); activeSessionID = nil; routingLock.unlock()
+    session.stop()
+    guard let recorder else { exit(0) }
     recorder.close()
 
     let seconds = Double(recorder.framesWritten) / tapFormat.sampleRate
@@ -386,12 +442,16 @@ func stop() {
 }
 
 // Ctrl+C, closing the Terminal window, or "Terminate" all stop cleanly,
-// so the WAV header is always finalized.
+// so the WAV header is always finalized. SIGUSR1 / SIGUSR2 unmute / mute the call.
 var signalSources: [DispatchSourceSignal] = []
-for sig in [SIGINT, SIGTERM, SIGHUP] {
+let handlers: [(Int32, () -> Void)] = [
+    (SIGINT, { stop() }), (SIGTERM, { stop() }), (SIGHUP, { stop() }),
+    (SIGUSR1, { setMuted(false) }), (SIGUSR2, { setMuted(true) }),
+]
+for (sig, action) in handlers {
     signal(sig, SIG_IGN)
     let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
-    source.setEventHandler { stop() }
+    source.setEventHandler(handler: action)
     source.resume()
     signalSources.append(source)
 }
@@ -408,7 +468,7 @@ if !options.stream {
     timer.schedule(deadline: .now() + 1, repeating: 1)
     timer.setEventHandler {
         elapsed += 1
-        let peak = recorder.readAndResetPeak()
+        let peak = recorder?.readAndResetPeak() ?? 0
         let bars = min(30, Int(peak * 60))
         let meterText = String(repeating: "█", count: bars) + String(repeating: " ", count: 30 - bars)
         log(String(format: "\r%4ds  |%@|  %.3f", elapsed, meterText, peak), terminator: "")

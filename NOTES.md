@@ -60,6 +60,25 @@ updates to the phone, and alert the user when a live agent answers.
   no install) to test first; route B (virtual mic driver) only with approval.
 - hold_1 and hold_2 appear to be the same company: their music matches across calls.
 
+## Decision 2026-12-16: alerts never wait for transcription
+- Principle: missing the agent is the worst outcome, so ANY suspicion alerts at once.
+- Transcript content is NOT used to raise, confirm or cancel an alert
+  (we cannot know what an agent will say). Transcription is only for the periodic
+  updates (queue position, menu options) and for logs.
+- Transcription speed is therefore not on the critical path (~5 s per segment on CPU).
+- First transcripts: both agents opened with "shalom ... from team ... how can I help";
+  hold_1 at 0:02 is a recorded notice. In both holds the music was cut mid-track
+  0.7-2.3 s before the agent spoke (2 of 2).
+
+## Decision 2026-12-16: what happens on an alert
+- Learning: call audible on the Mac. Learned: the system mutes it (tap mute, Mac volume untouched).
+- Suspicion (new speech): alert the phone AND make the call audible on the Mac at once,
+  play "hello?"; the user hears it and decides (agent -> move to iPhone).
+- Back to waiting (muted again): automatically after 15 s with no new speech,
+  or when the user says "not an agent". New speech keeps the call audible.
+- holdtap switches mute live (SIGUSR1 audible, SIGUSR2 muted) by starting a new tap
+  before stopping the old one, so the recording has no gap.
+
 ## Next
 1. Run scripts/mac_check.sh (build, stream smoke test, transcription speed).
 2. Test route A for the probe with a friend on the line.

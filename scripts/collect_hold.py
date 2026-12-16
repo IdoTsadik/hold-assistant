@@ -6,8 +6,12 @@ Start it once the call is on the Mac (moved from the iPhone):
 
 While it runs:
   * the tracker's live guesses are printed (learning / learned / alert / ...)
+  * the call is audible on the Mac while the system learns, muted once it has
+    learned, audible again on an alert, and muted again 15 s after the alert if
+    no new speech followed
   * press Enter          when a LIVE AGENT starts talking
   * type r + Enter       when a recorded message you have not heard before starts
+  * type m + Enter       "not an agent": mute again and keep waiting
   * type q + Enter       to stop
 It stops by itself 10 s after you mark the agent (so the greeting is kept but
 not the conversation), or when the call leaves the Mac.
@@ -19,6 +23,7 @@ later the guesses can be scored against your marks.
 
 import argparse
 import csv
+import os
 import signal
 import subprocess
 import sys
@@ -53,7 +58,10 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("company", help="short name, English letters, e.g. bezeq")
     parser.add_argument("--learn", type=float, default=120.0, help="minimum learning seconds")
-    parser.add_argument("--mute", action="store_true", help="silence the call on the speakers")
+    parser.add_argument("--no-auto-mute", action="store_true",
+                        help="keep the call audible on the Mac the whole time")
+    parser.add_argument("--probe", action="store_true",
+                        help='say "hello?" (Hebrew voice) on an alert; see docs/audio_injection.md')
     args = parser.parse_args()
 
     pid = subprocess.run(["pgrep", "avconferenced"], capture_output=True, text=True).stdout.split()
@@ -66,9 +74,21 @@ def main() -> None:
     wav.parent.mkdir(exist_ok=True)
 
     command = [str(ROOT / "capture" / "holdtap"), "--pid", pid[0], "--stream", "--out", str(wav)]
-    if args.mute:
-        command.append("--mute")
     capture = subprocess.Popen(command, stdout=subprocess.PIPE)
+
+    def set_audible(audible: bool) -> None:
+        if args.no_auto_mute or capture.poll() is not None:
+            return
+        os.kill(capture.pid, signal.SIGUSR1 if audible else signal.SIGUSR2)
+
+    def act(event) -> None:
+        if event.kind in ("learned", "back_to_waiting"):
+            set_audible(False)
+        elif event.kind == "unknown_speech":
+            set_audible(True)
+            print("\a", end="", flush=True)                 # terminal bell
+            if args.probe:
+                subprocess.Popen(["say", "-v", "Carmit", "הלו?"])
 
     tracker = HoldTracker(min_learning_seconds=args.learn)
     clock = {"samples": 0}
@@ -90,6 +110,7 @@ def main() -> None:
             for event in tracker.feed(block):
                 predictions.append([name, f"{event.time:.2f}", event.kind, event.detail])
                 print(f"  [{event.time:7.1f}s] tracker: {event.kind}  {event.detail}", flush=True)
+                act(event)
                 if event.kind == "call_left_mac" and stop_at["time"] is None:
                     stop_at["time"] = event.time + 2.0
             clock["samples"] += len(block)
@@ -101,7 +122,7 @@ def main() -> None:
     thread.start()
 
     print(f"\nRecording {name}")
-    print("Enter = live agent   r + Enter = new recorded message   q + Enter = stop\n", flush=True)
+    print("Enter = live agent   r = new recorded message   m = not an agent, mute again   q = stop\n", flush=True)
 
     def keyboard() -> None:
         for line in sys.stdin:
@@ -110,6 +131,13 @@ def main() -> None:
             if key == "q":
                 done.set()
                 return
+            if key == "m":
+                event = tracker.resume_waiting()
+                if event:
+                    predictions.append([name, f"{t:.2f}", event.kind, event.detail])
+                    print(f"  [{t:7.1f}s] you: not an agent - muted again", flush=True)
+                    act(event)
+                continue
             if key == "r":
                 marks.append([name, f"{t:.1f}", "", "recording", "user mark (reaction delay)"])
                 print(f"  [{t:7.1f}s] you: new recorded message", flush=True)

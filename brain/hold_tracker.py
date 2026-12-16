@@ -10,6 +10,14 @@ Combines the segmenter (silence / speech / music) with the fingerprint history
   new_recording   before learning, speech heard for the first time (just logged)
   call_left_mac   the tap delivers exact digital zeros: the call moved to the
                   iPhone or ended, so stop listening
+  back_to_waiting after an alert, RETURN_SECONDS passed with no new speech
+                  (only music, known recordings or silence): mute again and keep
+                  waiting. resume_waiting() does the same when the user asks.
+
+What the controller does with these (scripts/collect_hold.py):
+  learned        -> mute the call on the Mac (the user may stop listening)
+  unknown_speech -> alert the phone, make the call audible on the Mac, play "hello?"
+  back_to_waiting-> mute again
 
 Learning ends when BOTH hold:
   * at least MIN_LEARNING_SECONDS have passed (the user listens meanwhile), and
@@ -32,6 +40,7 @@ MIN_LEARNING_SECONDS = 120.0
 CONFIRM_SECONDS = 20.0
 CONFIRM_KNOWN_SHARE = 0.9
 UNKNOWN_SPEECH_WINDOWS = 2          # ~1 s of new speech before alerting
+RETURN_SECONDS = 15.0               # after an alert: this long with no new speech -> back to waiting
 DIGITAL_ZERO_SECONDS = 1.0
 BLOCK_SECONDS = BLOCK_FRAMES / FRAMES_PER_SECOND   # ~2 s compared at a time
 
@@ -65,10 +74,19 @@ class HoldTracker:
         self.zero_run = 0.0
         self.left_mac = False
         self.position = 0.0
+        self.alert_active = False
+        self.last_new_speech = 0.0
 
     @property
     def learned(self) -> bool:
         return self.learned_at is not None
+
+    def resume_waiting(self) -> Event | None:
+        """The user says it was not an agent: mute again and keep waiting."""
+        if not self.alert_active:
+            return None
+        self.alert_active = False
+        return Event(self.position, "back_to_waiting", "by the user")
 
     def feed(self, audio: np.ndarray) -> list[Event]:
         """Feed 16 kHz mono float32 audio, in any block size."""
@@ -126,12 +144,19 @@ class HoldTracker:
 
         if w.label == SPEECH and w.known is False:
             self.unknown_speech_run += 1
+            self.last_new_speech = t
             if self.unknown_speech_run >= UNKNOWN_SPEECH_WINDOWS and not self.alerted_in_run:
                 self.alerted_in_run = True
-                events.append(Event(t, "unknown_speech", "possible live agent"))
+                if not self.alert_active:
+                    self.alert_active = True
+                    events.append(Event(t, "unknown_speech", "possible live agent"))
         elif w.label != SILENCE:
             self.unknown_speech_run = 0
             self.alerted_in_run = False
+
+        if self.alert_active and t - self.last_new_speech >= RETURN_SECONDS:
+            self.alert_active = False
+            events.append(Event(t, "back_to_waiting", f"no new speech for {RETURN_SECONDS:.0f}s"))
         return events
 
     def _check_digital_zero(self, audio: np.ndarray, events: list[Event]) -> None:

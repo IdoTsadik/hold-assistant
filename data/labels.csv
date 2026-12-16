@@ -1,5 +1,10 @@
 file,start_s,end_s,label,note
-hold_1_fixed.wav,0,120.1,hold,"first hold sample; header repaired after forced stop"
+hold_1_fixed.wav,0,43.7,hold,"first hold sample; header repaired after forced stop"
+hold_1_fixed.wav,2.0,7.6,recording,"recorded notice: calls may be recorded (transcript)"
+hold_1_fixed.wav,41.4,43.7,transfer_gap,"music cut mid-track, then silence"
+hold_1_fixed.wav,43.7,46.6,agent,"live agent greeting (transcript: shalom ... how can I help)"
+hold_1_fixed.wav,48.6,120.1,transferred,"call moved back to iPhone; digital zeros"
 hold_2.wav,0,155.6,hold,"music loop with 3.6s gaps at 7.7s and 123.9s (period ~116s)"
-hold_2.wav,155.6,161.0,agent,"live agent greeting; classifier: SPEECH at 155.6"
+hold_2.wav,155.1,155.8,transfer_gap,"music cut mid-track, then silence"
+hold_2.wav,155.8,161.0,agent,"live agent greeting; classifier: SPEECH at 155.6"
 hold_2.wav,161.0,167.5,transferred,"call moved back to iPhone; tap delivers digital zeros (-240 dB)"

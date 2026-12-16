@@ -21,6 +21,7 @@ LABELS = {
     "learned": "LEARNED - user may stop listening",
     "unknown_speech": "ALERT: unknown speech - possible agent",
     "call_left_mac": "call left the Mac",
+    "back_to_waiting": "back to waiting (muted again)",
 }
 
 

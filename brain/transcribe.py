@@ -23,10 +23,21 @@ SAMPLE_RATE = 16000
 
 
 class HebrewTranscriber:
-    def __init__(self, model_id: str = MODEL_ID, compute_type: str = "int8"):
+    def __init__(self, model_id: str = MODEL_ID, device: str = "auto"):
         from faster_whisper import WhisperModel   # imported lazily: heavy
 
-        self.model = WhisperModel(model_id, device="cpu", compute_type=compute_type)
+        # Apple GPU (MPS) when available: CTranslate2 reports it as often 2x+
+        # faster than CPU on Apple Silicon. Falls back to CPU int8.
+        attempts = [("mps", "float16"), ("cpu", "int8")] if device == "auto" else [(device, "default")]
+        error = None
+        for dev, compute in attempts:
+            try:
+                self.model = WhisperModel(model_id, device=dev, compute_type=compute)
+                self.device = dev
+                return
+            except Exception as e:   # backend not available on this machine
+                error = e
+        raise RuntimeError(f"could not load {model_id}: {error}")
 
     def __call__(self, audio: np.ndarray) -> str:
         """16 kHz mono float32 audio -> Hebrew text."""
@@ -49,6 +60,7 @@ def main() -> None:
 
     parser = argparse.ArgumentParser()
     parser.add_argument("wav")
+    parser.add_argument("--device", default="auto", help="auto (try Apple GPU, else CPU), mps or cpu")
     args = parser.parse_args()
 
     audio, rate = sf.read(args.wav, dtype="float32")
@@ -56,8 +68,8 @@ def main() -> None:
 
     print("Loading model (first run downloads ~1.6 GB)...", flush=True)
     started = time.perf_counter()
-    transcriber = HebrewTranscriber()
-    print(f"Model ready in {time.perf_counter() - started:.1f}s\n", flush=True)
+    transcriber = HebrewTranscriber(device=args.device)
+    print(f"Model ready on {transcriber.device} in {time.perf_counter() - started:.1f}s\n", flush=True)
 
     segmenter = Segmenter()
     speech = []
