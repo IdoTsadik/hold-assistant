@@ -18,6 +18,7 @@ from monitor import blocks_from_stdin, clock, to_16k_mono
 
 LABELS = {
     "new_recording": "new recording (learning)",
+    "hold_started": "hold started (menu over)",
     "learned": "LEARNED - user may stop listening",
     "unknown_speech": "ALERT: unknown speech - possible agent",
     "call_left_mac": "call left the Mac",
@@ -28,7 +29,7 @@ LABELS = {
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("wav", nargs="?", help="WAV file; omit to read live PCM from stdin")
-    parser.add_argument("--learn", type=float, default=120.0, help="minimum learning seconds")
+    parser.add_argument("--learn", type=float, default=90.0, help="minimum learning seconds after the hold starts")
     args = parser.parse_args()
 
     tracker = HoldTracker(min_learning_seconds=args.learn)

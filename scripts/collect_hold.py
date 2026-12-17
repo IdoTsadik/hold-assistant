@@ -62,7 +62,7 @@ def append_rows(path: Path, header: list[str], rows: list[list]) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("company", help="short name, English letters, e.g. bezeq")
-    parser.add_argument("--learn", type=float, default=120.0, help="minimum learning seconds")
+    parser.add_argument("--learn", type=float, default=90.0, help="minimum learning seconds after the hold starts")
     parser.add_argument("--no-auto-mute", action="store_true",
                         help="keep the call audible on the Mac the whole time")
     parser.add_argument("--update-minutes", type=float, default=3.0,

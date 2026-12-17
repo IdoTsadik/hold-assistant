@@ -19,8 +19,15 @@ What the controller does with these (scripts/collect_hold.py):
   unknown_speech -> alert the phone, make the call audible on the Mac, play "hello?"
   back_to_waiting-> mute again
 
+The call usually opens with a menu (press 1 for ...). That part is not the hold
+loop, so learning time is counted from the start of the hold itself, which is
+taken to be the first stretch of music lasting HOLD_MUSIC_SECONDS
+(event hold_started). If no such music arrives within HOLD_FALLBACK_SECONDS,
+the hold is taken to start with the call.
+
 Learning ends when BOTH hold:
-  * at least MIN_LEARNING_SECONDS have passed (the user listens meanwhile), and
+  * at least MIN_LEARNING_SECONDS have passed since the hold started
+    (the user listens meanwhile), and
   * over the last CONFIRM_SECONDS of non-silent audio, at least
     CONFIRM_KNOWN_SHARE was already heard before.
 This does not need the exact loop length, and it copes with music that repeats
@@ -36,7 +43,9 @@ import numpy as np
 from fingerprint import BLOCK_FRAMES, FRAMES_PER_SECOND, FingerprintHistory, Match
 from segmenter import SILENCE, SOUND, SPEECH, WINDOW_SECONDS, Segmenter
 
-MIN_LEARNING_SECONDS = 120.0
+MIN_LEARNING_SECONDS = 90.0         # counted from the start of the hold (after the menu)
+HOLD_MUSIC_SECONDS = 6.0            # first music this long = the menu is over, the hold began
+HOLD_FALLBACK_SECONDS = 180.0       # no such music by then: count from the call start
 CONFIRM_SECONDS = 20.0
 CONFIRM_KNOWN_SHARE = 0.9
 UNKNOWN_SPEECH_WINDOWS = 2          # ~1 s of new speech before alerting
@@ -76,6 +85,8 @@ class HoldTracker:
         self.position = 0.0
         self.alert_active = False
         self.last_new_speech = 0.0
+        self.hold_started_at: float | None = None
+        self.music_run = 0.0
 
     @property
     def learned(self) -> bool:
@@ -128,6 +139,14 @@ class HoldTracker:
             self.recent.popleft()
 
         if not self.learned:
+            if self.hold_started_at is None:
+                self.music_run = self.music_run + WINDOW_SECONDS if w.label == SOUND else 0.0
+                if self.music_run >= HOLD_MUSIC_SECONDS:
+                    self.hold_started_at = t - self.music_run
+                    events.append(Event(t, "hold_started", f"music since {self.hold_started_at:.0f}s: the menu is over"))
+                elif t >= HOLD_FALLBACK_SECONDS:
+                    self.hold_started_at = 0.0
+                    events.append(Event(t, "hold_started", "no hold music found: counting from the call start"))
             if w.label == SPEECH and w.known is False:
                 self.new_recording_run += 1
                 if self.new_recording_run == UNKNOWN_SPEECH_WINDOWS:
@@ -135,7 +154,8 @@ class HoldTracker:
             else:
                 self.new_recording_run = 0
             covered = self.recent and (t - self.recent[0][0]) >= CONFIRM_SECONDS * 0.9
-            if t >= self.min_learning and covered:
+            started = self.hold_started_at is not None and t - self.hold_started_at >= self.min_learning
+            if started and covered:
                 share = np.mean([k for _, k in self.recent])
                 if share >= CONFIRM_KNOWN_SHARE:
                     self.learned_at = t
