@@ -68,7 +68,8 @@ def main() -> None:
     parser.add_argument("--update-minutes", type=float, default=3.0,
                         help="send a status update to the phone every N minutes")
     parser.add_argument("--probe", action="store_true",
-                        help='say "hello?" (Hebrew voice) on an alert; see docs/audio_injection.md')
+                        help='on an alert play "hello?" in your voice, and "just a second" when you '
+                             'mark the agent (record them with scripts/record_voice.py)')
     args = parser.parse_args()
 
     pid = subprocess.run(["pgrep", "avconferenced"], capture_output=True, text=True).stdout.split()
@@ -88,6 +89,12 @@ def main() -> None:
             return
         os.kill(capture.pid, signal.SIGUSR1 if audible else signal.SIGUSR2)
 
+    def play_voice(name: str) -> None:
+        """Play the user's own recording into the call, through the virtual microphone
+        (see brain/voice_out.py). Runs in a thread so the audio loop never waits."""
+        from voice_out import play
+        threading.Thread(target=play, args=(name,), daemon=True).start()
+
     def act(event) -> None:
         if event.kind in ("learned", "back_to_waiting"):
             set_audible(False)
@@ -106,7 +113,7 @@ def main() -> None:
             set_audible(True)
             print("\a", end="", flush=True)                 # terminal bell
             if args.probe:
-                subprocess.Popen(["say", "-v", "Carmit", "הלו?"])
+                play_voice("hello")
 
     tracker = HoldTracker(min_learning_seconds=args.learn)
 
@@ -183,6 +190,8 @@ def main() -> None:
             else:
                 marks.append([name, f"{t:.1f}", "", "agent", "user mark (reaction delay)"])
                 print(f"  [{t:7.1f}s] you: LIVE AGENT - stopping in {AFTER_AGENT_SECONDS:.0f}s", flush=True)
+                if args.probe:
+                    play_voice("wait")
                 stop_at["time"] = t + AFTER_AGENT_SECONDS
         # stdin closed (not a terminal): keep recording until another stop condition
 
