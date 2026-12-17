@@ -359,12 +359,23 @@ if let pid = options.pid {
 var recorder: Recorder? = nil
 var streamer: Streamer? = nil
 var activeSessionID: UUID? = nil
+var pendingSessionID: UUID? = nil        // new tap after a mute switch, waiting for its first audio
+var retiringSession: TapSession? = nil
 let routingLock = NSLock()
 let ioQueue = DispatchQueue(label: "holdtap.io", qos: .userInitiated)
 var stopped = false
 
 func deliver(_ sessionID: UUID, _ buffer: AVAudioPCMBuffer) {
     routingLock.lock()
+    if sessionID == pendingSessionID {
+        // The new tap has audio: switch to it now, so the stream has no gap.
+        activeSessionID = sessionID
+        pendingSessionID = nil
+        if let old = retiringSession {
+            retiringSession = nil
+            DispatchQueue.main.async { old.stop() }
+        }
+    }
     let isActive = sessionID == activeSessionID
     routingLock.unlock()
     guard isActive, let recorder else { return }
@@ -403,14 +414,24 @@ if options.stream {
 
 routingLock.lock(); activeSessionID = session.id; routingLock.unlock()
 
-/// Switch muting while running, without a gap: start the new session first.
+/// Switch muting while running, without a gap: start the new session, keep using
+/// the old one until the new one delivers its first audio, then retire the old one.
+/// (Switching at once left a ~70 ms hole in the 2026-12-17 recording.)
 func setMuted(_ muted: Bool) {
     guard !stopped, session.muted != muted else { return }
     let next = TapSession(processes: tapProcesses, muted: muted, queue: ioQueue, handler: deliver)
-    routingLock.lock(); activeSessionID = next.id; routingLock.unlock()
-    let previous = session
+    routingLock.lock()
+    if pendingSessionID != nil {
+        // Switched again before the previous new tap delivered: drop that one,
+        // keep the still-active old one until `next` delivers.
+        let unused = session
+        DispatchQueue.main.async { unused.stop() }
+    } else {
+        retiringSession = session
+    }
+    pendingSessionID = next.id
+    routingLock.unlock()
     session = next
-    previous.stop()
     log(muted ? "[holdtap] call muted on the speakers" : "[holdtap] call audible on the speakers")
 }
 
@@ -423,7 +444,13 @@ log(plan + (duration != nil ? " Ctrl+C to stop." : "") + "\n")
 func stop() {
     guard !stopped else { return }
     stopped = true
-    routingLock.lock(); activeSessionID = nil; routingLock.unlock()
+    routingLock.lock()
+    activeSessionID = nil
+    pendingSessionID = nil
+    let retiring = retiringSession
+    retiringSession = nil
+    routingLock.unlock()
+    retiring?.stop()
     session.stop()
     guard let recorder else { exit(0) }
     recorder.close()
