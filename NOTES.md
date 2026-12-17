@@ -92,6 +92,14 @@ updates to the phone, and alert the user when a live agent answers.
   Not handled: speech over known music would look "known". Revisit if collected holds
   ever show an agent over music.
 
+## Phone app live (2026-12-17)
+- Repo public: https://github.com/IdoTsadik/hold-assistant
+- App (GitHub Pages, /docs): https://idotsadik.github.io/hold-assistant/app/
+- iPhone: added to home screen, push subscribed, paired with the Mac,
+  test notification received. Secrets stay in ~/.hold-assistant (not in git).
+- To re-pair: tap "copy pairing code" on the phone, then on the Mac
+  scripts/phone_setup.py pair "<code>".
+
 ## Next
 1. Run scripts/mac_check.sh (build, stream smoke test, transcription speed).
 2. Test route A for the probe with a friend on the line.
