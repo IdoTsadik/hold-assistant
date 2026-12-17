@@ -11,3 +11,8 @@ hold_2.wav,161.0,167.5,transferred,call moved back to iPhone; tap delivers digit
 hold_Carpetim_20261217_175457.wav,0,270.3,hold,"spoken announcements every ~40 s (loop), music between; 0 false alarms after learning"
 hold_Carpetim_20261217_175457.wav,270.3,274.9,recording,"new recorded message ('we will get back to you'), then the call was cut; alert at 271.4"
 hold_Carpetim_20261217_175457.wav,274.9,278.2,ended,call ended by the company; digital zeros
+hold_cellcom_20261217_180450.wav,0,876.1,hold,music loop with recorded messages; learned at 149 s; 0 false alarms in 12 min after learning
+hold_cellcom_20261217_180450.wav,876.1,876.2,transfer_gap,music cut mid-track
+hold_cellcom_20261217_180450.wav,876.2,878.2,transfer_tone,"steady tone ~2 s (transfer beep), then 0.9 s silence"
+hold_cellcom_20261217_180450.wav,879.2,881.8,agent,live agent greeting; alert at 880.1 (0.9 s after onset)
+hold_cellcom_20261217_180450.wav,887.6,890.9,transferred,call moved to iPhone; digital zeros
